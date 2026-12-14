@@ -1,0 +1,20 @@
+pluginManagement {
+    repositories {
+        mavenLocal()
+        gradlePluginPortal()
+        maven { url = uri('file:///root/.m2/repository') }
+    }
+}
+
+plugins {
+    id 'org.gradle.toolchains.foojay-resolver-convention' version '0.8.0'
+}
+
+rootProject.name = 'mcef-neoforge-1.21.1'
+
+// 离线构建兜底：本机 ~/.m2 里放了 neoform-runtime（maven.neoforged.net 不可达时用）。
+dependencyResolutionManagement {
+    repositories {
+        maven { url = uri('file:///root/.m2/repository') }
+    }
+}

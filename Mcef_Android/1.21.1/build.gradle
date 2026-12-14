@@ -1,0 +1,84 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.140'
+    id 'idea'
+}
+
+version = mod_version
+group = mod_group_id
+
+base {
+    archivesName = 'mcef-neoforge'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+    runs {
+        client {
+            client()
+        }
+        server {
+            server()
+            programArgument '--nogui'
+        }
+    }
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+    }
+}
+
+repositories {
+    // maven.neoforged.net 在本网络不可达，依赖已镜像到本机 maven 仓库。
+    maven { url = uri('file:///root/.m2/repository') }
+    mavenCentral()
+}
+
+dependencies {
+    // OkHttp / Okio：只为编译 LiquidBounce 适配层里的 OkHttpProgressInterceptor。
+    //
+    // 用 compileOnly 而不是 implementation，理由有两个：
+    //   1. 这两个库由使用方（LB 自己）提供，我们打包进去就是版本冲突；
+    //   2. 除了那个拦截器，本 mod 其它部分完全不用网络栈。
+    // 万一环境里没有它们，只有 LB 那条路径会 NoClassDefFoundError，
+    // WebDisplays 一侧不受影响。
+    compileOnly 'com.squareup.okhttp3:okhttp:4.12.0'
+    compileOnly 'com.squareup.okio:okio:3.9.0'
+
+    // LWJGL：MCEFRenderer 直接用 GL11/GL12（纹理上传走裸 GL）。
+    //
+    // moddev 的 NeoForm classpath 不含 LWJGL —— 运行时由 MC 自带，
+    // 但编译期必须显式声明，否则 org.lwjgl.opengl 整个包解析不到。
+    compileOnly "org.lwjgl:lwjgl:${lwjgl_version}"
+    compileOnly "org.lwjgl:lwjgl-opengl:${lwjgl_version}"
+
+    // 可选本地覆盖：把额外的 jar 丢进 libs/ 即可，不存在也不会报错。
+    compileOnly fileTree(dir: 'libs', include: ['*.jar'])
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = null
+    options.compilerArgs << '-Xlint:-deprecation' << '-Xlint:-unchecked' << '-Xlint:-options'
+}
+
+processResources {
+    filesMatching('META-INF/neoforge.mods.toml') {
+        expand project.properties
+    }
+}
+
+jar {
+    manifest {
+        attributes([
+                'Specification-Title'    : 'mcef-neoforge',
+                'Specification-Vendor'   : mod_authors,
+                'Specification-Version'  : '1',
+                'Implementation-Title'   : project.name,
+                'Implementation-Version' : project.version,
+        ])
+    }
+}

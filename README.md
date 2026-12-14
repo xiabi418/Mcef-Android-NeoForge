@@ -9,12 +9,13 @@ Minecraft 里，**不改一行消费方代码**。
 本项目使用AI制作，感谢理解。
 如果有疑问请提交Issue
 
-两套已验证的组合：
+三套组合：
 
 | 组合                          | 消费方              | 状态        |
 | ----------------------------- | ------------------- | ----------- |
 | MC **1.20.1** / Forge 47.4.28 | WebDisplays         | ✅ 实机验证 |
 | MC **26.1.2** / Fabric 0.20.1 | LiquidBounce 0.38.0 | ✅ 实机验证 |
+| MC **1.21.1** / NeoForge 21.1.220 | WebDisplays（预期） | ⚠ 已编译通过，**未实机验证** |
 
 宿主环境：Zalith Launcher 2 + MobileGlues。
 
@@ -28,6 +29,7 @@ Minecraft 里，**不改一行消费方代码**。
 ```
 Mcef_Android/
 ├── 1.20.1/        MC 1.20.1 / Forge 工程
+├── 1.21.1/        MC 1.21.1 / NeoForge 工程  ← 本 fork 新增
 └── 26.1.2/        MC 26.1.2 / Fabric 工程
 plugin/            引擎插件 APK：host 服务 + Cefrium + libcef.so
 native/
@@ -35,6 +37,7 @@ native/
 docs/
 ├── mod.md          1.20.1 的详细文档（架构、三重包名、帧驱动、踩坑）
 ├── fabric-26.1.2.md 26.1.2 的差异与渲染管线对接
+├── neoforge-1.21.1.md 1.21.1 的移植说明（事件模型、GL API、元数据差异）
 ├── plugin.md       插件的安装、设置、IPC 协议与握手
 └── native.md       native 层的设计决定与握手协议
 ```
@@ -116,6 +119,16 @@ bash gradlew build
 ```
 
 Java 17+，ForgeGradle 6。`libs/` 是可选本地覆盖入口。
+
+### 1.21.1 / NeoForge
+
+```bash
+cd Mcef_Android/1.21.1
+bash gradlew build
+# 产物：build/libs/mcef-neoforge-2.4.0-1.21.1-android.jar
+```
+
+需要 **JDK 21**、Gradle 8.8（wrapper 已带）。详见该目录下的 `README.md`。
 
 ### 26.1.2 / Fabric
 
