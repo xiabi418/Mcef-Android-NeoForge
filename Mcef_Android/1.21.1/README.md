@@ -171,9 +171,32 @@ bash gradlew build
 | 全部源码编译 | ✅ 通过 | `javac` 直编 MC 1.21.1 + NeoForge 21.1.220 反混淆产物，62 文件 0 error |
 | 无 1.20.1 Forge 残留 | ✅ 通过 | 扫全部 class 字节码，`net/minecraftforge/*` 零命中，`TickEvent` 零命中 |
 | 包名 / ABI 完整性 | ✅ 通过 | 四个包 78 个 class；关键公开签名逐条 `javap` 核对 |
-| 元数据合法性 | ✅ 通过 | `tomllib` 解析 + 对照 FML 4.0.42 的 `ModFileInfo` 硬性要求 |
+| 元数据合法性 | ✅ 通过 | 把真实 jar 喂给 FML 4.0.42 的生产解析路径（`JarModsDotTomlModFileReader`），并用 12 个故意改坏的变体做反向对照 |
+| 与上游的改动面 | ✅ 仅 1 文件 | 逐文件 `diff`：除 `MCEFMod.java` 外，61 个文件与上游 1.20.1 逐字节相同 |
 | Gradle 端到端打包 | ⚠ 见下 | NFRT 网络依赖问题，见第五节 |
 | **实机运行** | ❌ **未验证** | 本机无 Android 运行时、无 arm64 `libmcef.so` |
+
+### 关于元数据验证的补充
+
+元数据不是靠「读文本」确认的，而是**让 FML 自己解析**：把产物 jar 直接交给
+FML 4.0.42 的生产路径 `JarModsDotTomlModFileReader.read()` → `ModFileInfo` → `ModInfo`，
+实跑输出 `modId=mcef`、`version=2.4.0-1.21.1-android`、2 条依赖（`neoforge`/`minecraft`），解析通过。
+
+同时用 12 个反向对照变体证明这套校验不是太松：
+
+| 故意改坏 | FML 的反应 |
+|---|---|
+| 删 `modLoader` | `Missing ModLoader in file` |
+| 删 `loaderVersion` | `Missing ModLoader version in file` |
+| `license=""` | `Missing license` |
+| 删 `[[mods]]` | `Missing mods list` |
+| `modId="MCEF"`（大写） | `Invalid modId found` |
+| `version="v2.4.0"` | `Illegal version number` |
+| 占位符不展开 | `Illegal version number specified mod_version` |
+
+本工程的这 7 个必挂项全部正确填写。
+
+完整报告见 [`verification/VERIFICATION-REPORT.md`](verification/VERIFICATION-REPORT.md)。
 
 ### 无法静态验证、必须真机重测的四条
 
