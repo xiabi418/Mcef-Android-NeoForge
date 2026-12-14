@@ -89,6 +89,19 @@ public final class MCEF {
         final String ep = (endpoint == null || endpoint.isEmpty()) ? DEFAULT_IPC_ENDPOINT : endpoint;
         ipcEndpoint = ep;
 
+        // 先把 so 加载成「可返回 false」的状态，再碰任何 native 方法。
+        //
+        // 顺序很重要：McefNative 的 static 块已经改成惰性加载，但即使如此，
+        // 在 so 缺失时直接调 McefNative.init(...) 仍会抛 UnsatisfiedLinkError。
+        // 先过 ensureLoaded() 能把它变成一个正常的 false 分支，
+        // 避免异常路径里再触发类初始化问题。
+        if (!McefNative.ensureLoaded()) {
+            final UnsatisfiedLinkError cause = McefNative.getLoadFailure();
+            LOGGER.error("libmcef.so 未加载，MCEF 桥不可用；浏览器功能将不可用（游戏可继续运行）。"
+                    + " 原因：{}", cause == null ? "unknown" : cause.getMessage());
+            return false;
+        }
+
         try {
             // cacheDir 传 null：native 侧会用进程工作目录兜底。
             // enableIpc 必须 true —— 浏览器在启动器进程里，不走 IPC 就没有帧。
@@ -102,6 +115,9 @@ public final class MCEF {
             LOGGER.info("bridge initialized: endpoint={} so={}",
                     ep, McefNative.getLoadedFrom());
         } catch (Throwable t) {
+            // 这个 catch 块必须绝对安全：里面**不能**再碰任何可能抛
+            // NoClassDefFoundError 的类成员。getLoadedFrom() 是不碰 native 的纯字段读，
+            // safeLastError() 内部还有一层 catch —— 两者都是为此设计的。
             LOGGER.error("bridge init threw (so={})", McefNative.getLoadedFrom(), t);
             return false;
         }
@@ -129,9 +145,24 @@ public final class MCEF {
         initialize(DEFAULT_IPC_ENDPOINT);
     }
 
-    /** 桥是否就绪。 */
+    /**
+     * 桥是否就绪。
+     *
+     * <p><b>必须先查 {@link McefNative#isLoaded()}</b>：so 没加载时调
+     * {@code McefNative.isInitialized()} 是 native 调用，会抛
+     * {@link UnsatisfiedLinkError}。这个方法会被 {@code ensureInitialized()}
+     * 在热路径上反复调用，不能让它抛。</p>
+     */
     public static boolean isInitialized() {
-        return initialized && McefNative.isInitialized();
+        if (!initialized) return false;
+        if (!McefNative.isLoaded()) return false;
+        try {
+            return McefNative.isInitialized();
+        } catch (Throwable t) {
+            // 理论上到不了这里（isLoaded 已经保证 so 在），但 native 侧
+            // 也可能因为版本错配（RegisterNatives 没注册到本类）而抛。
+            return false;
+        }
     }
 
     /** 当前 IPC 端点。 */

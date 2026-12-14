@@ -164,7 +164,78 @@ bash gradlew build
 
 ---
 
-## 六、验证状态（重要）
+## 六、2.4.1 修复：so 缺失导致启动崩溃
+
+### 症状
+
+装了 mod 之后游戏起不来，且**没有可读的崩溃原因** —— 表现为进程直接终止，
+或抛出一个看起来无关的 `NoClassDefFoundError`。
+
+### 根因
+
+`McefNative` 原本在**静态初始化块**里加载 so：
+
+```java
+static {
+    load();   // ← 失败会抛 UnsatisfiedLinkError
+}
+```
+
+`System.loadLibrary` 失败时，JVM 会把整个类标记为 **Erroneous**。此后**任何**
+对该类成员的访问都会抛 `NoClassDefFoundError`，而这个异常
+**连 `catch (Throwable)` 都拦不住**：
+
+```java
+try {
+    McefNative.init(...);          // 触发类初始化 → UnsatisfiedLinkError
+} catch (Throwable t) {
+    LOGGER.error("...", McefNative.getLoadedFrom(), t);
+    //                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^ 这一步又抛 NoClassDefFoundError
+    //                 → 异常逃出 catch → 一路炸到 mod 构造器
+}
+```
+
+已用最小实验证实（两个类，A 静态块抛错，B 用 `catch (Throwable)` 包住）：
+
+```
+caught: java.lang.UnsatisfiedLinkError
+  handler ALSO threw: java.lang.NoClassDefFoundError
+ESCAPED catch block: java.lang.NoClassDefFoundError
+```
+
+### 修复
+
+把加载从静态块里拿出来，改成**惰性 + 可返回 false**：
+
+| 改动 | 文件 |
+|---|---|
+| 删除 `static { load(); }`，新增 `ensureLoaded()` / `isLoaded()` / `getLoadFailure()` | `McefNative.java` |
+| `initialize()` 先 `ensureLoaded()`，失败则记录并返回 `false`，不再碰 native | `MCEF.java` |
+| `isInitialized()` 先查 `isLoaded()`，并额外包一层 catch | `MCEF.java` |
+| 构造器里 `isLoaded()` 为假时跳过 native 调用，只留 `handle=0` | `MCEFBrowser.java` |
+
+`getLoadedFrom()` 刻意保持为**纯字段读**（不碰 native），因为它是 catch 块里
+唯一还会被调用的 McefNative 成员，必须绝对安全。
+
+### 效果
+
+| 场景 | 修复前 | 修复后 |
+|---|---|---|
+| so 存在 | 正常 | 正常 |
+| so 缺失 | **游戏崩溃** | 游戏正常启动，浏览器功能不可用，日志给明确原因 |
+
+模拟验证输出：
+
+```
+[ERROR] libmcef.so 未加载，降级运行（游戏可继续）
+initialize() -> false
+isLoaded() -> false
+=== 再调一次（幂等，不重试）===
+initialize() -> false
+结果：PASS — 优雅降级，未崩溃
+```
+
+## 七、验证状态（重要）
 
 | 验证项 | 状态 | 方式 |
 |---|---|---|
@@ -172,7 +243,8 @@ bash gradlew build
 | 无 1.20.1 Forge 残留 | ✅ 通过 | 扫全部 class 字节码，`net/minecraftforge/*` 零命中，`TickEvent` 零命中 |
 | 包名 / ABI 完整性 | ✅ 通过 | 四个包 78 个 class；关键公开签名逐条 `javap` 核对 |
 | 元数据合法性 | ✅ 通过 | 把真实 jar 喂给 FML 4.0.42 的生产解析路径（`JarModsDotTomlModFileReader`），并用 12 个故意改坏的变体做反向对照 |
-| 与上游的改动面 | ✅ 仅 1 文件 | 逐文件 `diff`：除 `MCEFMod.java` 外，61 个文件与上游 1.20.1 逐字节相同 |
+| 与上游的改动面 | ✅ 仅 4 文件 | 逐文件 `diff`：`MCEFMod.java`（平台入口）+ `McefNative`/`MCEF`/`MCEFBrowser`（2.4.1 的 so 缺失修复），其余 58 个逐字节相同 |
+| so 缺失时优雅降级 | ✅ 通过 | 模拟测试：`initialize()` 返回 false，游戏继续运行，不抛异常 |
 | Gradle 端到端打包 | ⚠ 见下 | NFRT 网络依赖问题，见第五节 |
 | **实机运行** | ❌ **未验证** | 本机无 Android 运行时、无 arm64 `libmcef.so` |
 
@@ -211,7 +283,7 @@ FML 4.0.42 的生产路径 `JarModsDotTomlModFileReader.read()` → `ModFileInfo
 
 ---
 
-## 七、与上游的关系
+## 八、与上游的关系
 
 - 代码来自 [RainClay/Mcef-Android](https://github.com/RainClay/Mcef-Android)，GPL-3.0-or-later
 - JCEF 的 API 形状来自 Chromium/CEF（BSD-3-Clause）

@@ -81,9 +81,29 @@ public final class McefNative {
     /** 已加载的 so 版本标记，供诊断用。 */
     private static volatile String loadedFrom = null;
 
-    static {
-        load();
-    }
+    /** 加载失败的原因；{@code null} 表示没试过或已成功。 */
+    private static volatile UnsatisfiedLinkError loadFailure = null;
+
+    /** 是否已经尝试过加载（成功或失败都算）。防止每次调用都重试一遍 System.loadLibrary。 */
+    private static volatile boolean loadAttempted = false;
+
+    // ── 为什么不在静态块里 load() ──────────────────────────────────────────
+    //
+    // 这里原本是 `static { load(); }`。在 Android + FCL 的环境下这是个**启动崩溃源**：
+    //
+    //   System.loadLibrary 失败 → 静态块抛 UnsatisfiedLinkError
+    //   → JVM 把本类标记为 Erroneous
+    //   → 之后任何对本类成员的访问都抛 NoClassDefFoundError
+    //
+    // 关键在于**这个 NoClassDefFoundError 连 catch (Throwable) 都拦不住**：
+    // MCEF.initialize() 的 catch 块里要调 McefNative.getLoadedFrom() 打日志，
+    // 那次调用本身就会再抛一次 NoClassDefFoundError，直接把异常送出 catch，
+    // 一路炸到 mod 构造器 —— 表现为「装了 mod 就起不来」，
+    // 而不是「装了 mod 但浏览器不可用」。
+    //
+    // 改成惰性 + 显式：类可以正常加载，加载失败只是让 ensureLoaded() 返回 false，
+    // 上层能优雅降级。真实崩溃点仍然会报 UnsatisfiedLinkError，
+    // 只是不再污染类状态。
 
     /**
      * 加载 libmcef.so。
@@ -117,7 +137,49 @@ public final class McefNative {
         }
     }
 
-    /** so 是从哪里加载的。目前恒为 {@code "java.library.path"}。 */
+    /**
+     * 确保 so 已加载（幂等，线程安全）。
+     *
+     * <p><b>所有 JNI 调用前都必须先过这一关</b>：{@code native} 方法在 so 未加载时
+     * 调用会抛 {@link UnsatisfiedLinkError}，那个异常如果从静态初始化里冒出来会污染
+     * 类状态（见上方注释）。这里把它收敛成一个可以返回 {@code false} 的普通判断。</p>
+     *
+     * <p>失败后不重试：{@code System.loadLibrary} 在同一进程里对同一个名字只会真正
+     * 尝试一次，重试除了刷日志没有意义。要恢复只能重启游戏。</p>
+     *
+     * @return 是否已就绪
+     */
+    public static synchronized boolean ensureLoaded() {
+        if (loadAttempted) {
+            return loadFailure == null;
+        }
+        loadAttempted = true;
+        try {
+            load();
+            return true;
+        } catch (UnsatisfiedLinkError e) {
+            // 只存不抛：让上层决定是降级还是报错。
+            loadFailure = e;
+            return false;
+        }
+    }
+
+    /** 加载是否成功。不触发加载。 */
+    public static boolean isLoaded() {
+        return loadAttempted && loadFailure == null;
+    }
+
+    /** 上次加载失败的原因；没失败过返回 {@code null}。 */
+    public static UnsatisfiedLinkError getLoadFailure() {
+        return loadFailure;
+    }
+
+    /**
+     * so 是从哪里加载的。目前恒为 {@code "java.library.path"}，未加载时为 {@code null}。
+     *
+     * <p><b>不会抛异常</b>：这个方法刻意不碰 native，因为它会被
+     * {@code MCEF.initialize()} 的 catch 块调用 —— 那里必须绝对安全。</p>
+     */
     public static String getLoadedFrom() {
         return loadedFrom;
     }

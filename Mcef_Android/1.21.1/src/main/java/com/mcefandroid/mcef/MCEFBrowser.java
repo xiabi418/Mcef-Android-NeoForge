@@ -229,15 +229,21 @@ public class MCEFBrowser extends CefBrowserOsr {
         MCEF.ensureInitialized();
 
         long h = 0;
-        try {
-            h = McefNative.createBrowser(this.pendingUrl, viewWidth, viewHeight, 1.0f, transparent);
-        } catch (Throwable t) {
-            LOGGER.error("createBrowser threw", t);
+        // so 没加载时**不要**去调 native：那会抛 UnsatisfiedLinkError，
+        // 虽然这里能接住，但每放一块屏幕就刷一条异常栈，日志会被淹掉。
+        // 直接跳过，handle 保持 0，上层看到的仍然是「浏览器创建失败」。
+        if (McefNative.isLoaded()) {
+            try {
+                h = McefNative.createBrowser(this.pendingUrl, viewWidth, viewHeight, 1.0f, transparent);
+            } catch (Throwable t) {
+                LOGGER.error("createBrowser threw", t);
+            }
         }
         this.handle = h;
 
         if (handle <= 0) {
-            LOGGER.error("createBrowser failed: handle={} lastError={}", handle, safeLastError());
+            LOGGER.error("createBrowser failed: handle={} lastError={} soLoaded={}",
+                    handle, safeLastError(), McefNative.isLoaded());
         } else {
             LOGGER.info("browser created handle={} {}x{} transparent={} autoDSF={} (requested {}x{})",
                     handle, viewWidth, viewHeight, transparent, autoDSF, width, height);
